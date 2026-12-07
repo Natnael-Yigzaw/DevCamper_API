@@ -3,9 +3,9 @@ const express = require("express");
 const bodyParser = require("body-parser");
 const mongoSanitize = require("express-mongo-sanitize");
 const helmet = require("helmet");
-const xssClean = require("xss-clean");
+const { xss } = require("express-xss-sanitizer");
 const rateLimit = require("express-rate-limit");
-const hpp = require("hpp");
+
 const cors = require("cors");
 const fileUpload = require("express-fileupload");
 const cookieParser = require("cookie-parser");
@@ -31,15 +31,52 @@ app.use(bodyParser.urlencoded({ extended: true }));
 app.use(cookieParser());
 app.use(fileUpload());
 app.use(morgan("dev"));
-app.use(mongoSanitize());
-app.use(helmet());
-app.use(xssClean());
+app.use((req, res, next) => {
+  const query = req.query;
+  mongoSanitize()(req, res, (err) => {
+    Object.defineProperty(req, "query", {
+      value: query,
+      writable: true,
+      configurable: true,
+      enumerable: true,
+    });
+    next(err);
+  });
+});
+app.use(
+  helmet({
+    frameguard: { action: "deny" },
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        "frame-ancestors": ["'none'"],
+      },
+    },
+  })
+);
+
+app.use(xss());
 const limiter = rateLimit({
   windowMs: 10 * 60 * 1000, // 10 minutes
   max: 100, // limit each IP to 20 requests per windowMs
 });
 app.use(limiter);
-app.use(hpp());
+// HTTP parameter pollution protection (Express 5 compatible)
+app.use((req, res, next) => {
+  const query = req.query;
+  for (const key of Object.keys(query)) {
+    if (Array.isArray(query[key])) {
+      query[key] = query[key][query[key].length - 1];
+    }
+  }
+  Object.defineProperty(req, "query", {
+    value: query,
+    writable: true,
+    configurable: true,
+    enumerable: true,
+  });
+  next();
+});
 app.use(cors());
 app.use(express.static(path.join(__dirname, "public")));
 
